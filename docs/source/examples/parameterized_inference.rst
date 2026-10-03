@@ -18,17 +18,17 @@ For more details, consult `Ray et al. 2023 <https://journals.aps.org/prd/abstrac
    # they will help you track convergence of the MCMC chain
    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
    
-   GW170817_pe_samples_file = "./GW170817_posterior_samples_with_uniform_lambda1_lambda2_prior.dat"
-   GW190425_pe_samples_file = "./GW190425_posterior_samples_with_uniform_lambda1_lambda2_prior.dat"
-   
    sampler = ParameterizedEoSSampler(
-      posterior_files=[GW170817_pe_samples_file, GW190425_pe_samples_file],
+      posterior_files=[
+         "./GW170817_posterior_samples_with_uniform_lambda1_lambda2_prior.dat", 
+         "./GW190425_posterior_samples_with_uniform_lambda1_lambda2_prior.dat",
+         ],
       event_types=['gw-3d', 'gw-3d'],
       eos_prior_bounds=[(0.2, 2.0), (-1.6, 1.7), (-0.6, 0.6), (-0.02, 0.02)],
       parameterization='spectral'
    )
 
-   sampler.run_sampler(nsteps=5_000, nwalkers=30, save_file='./samples_chain.hdf5')
+   sampler.run_sampler(nsteps=300, nwalkers=100, save_file='./samples_chain.hdf5')
    samples = load_samples('./samples_chain.hdf5', burn_in_frac=0.5, thin=5)
 
 To continue sampling from a previous run, simply repeat the above but pass ``reset=False`` when running the sampler. The given HDF5 file will then be used to determine
@@ -37,24 +37,4 @@ in the same file.
 
 .. code:: python
    
-   sampler.run_sampler(nsteps=1_000, nwalkers=30, save_file='./samples_chain.hdf5', reset=False)
-
-We provide convenience functions to make plots of the 90% credible level of EOS curves in pressure-density space from the posterior samples of EOS parameters.
-
-.. code:: python
-
-   from gwxtreme.usage_scripts import compute_eos_constraints_from_parameter_samples, plot_parameterized_eos_constraints
-
-   samples_file = './samples_chain.hdf5'
-   constraints_file = './eos_constraints.txt'
-
-   samples = load_samples(samples_file, burn_in_frac=0.5, thin=5)
-
-   compute_eos_constraints_from_parameter_samples(samples, 'spectral', save_file=constraints_file)
-
-   plot_parameterized_eos_constraints(
-      constraints_files=[constraints_file],  # files/labels from several runs may be provided
-      labels=['GWXtreme spectral EOS constraints'],
-      save_file='./constraints_plot.png',
-      named_eos_list=['APR4_EPP']   # optionally provide LALSuite EOS names to include in the plot
-   )
+   sampler.run_sampler(nsteps=300, nwalkers=100, save_file='./samples_chain.hdf5', reset=False)

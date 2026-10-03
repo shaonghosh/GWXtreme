@@ -182,5 +182,5 @@ def is_valid_eos(eos_params: np.ndarray | tuple | list, parameterization: Litera
     if eos_m_max < largest_ns_mass * lal.MSUN_SI:
         return False
 
-    # final condition: causality
-    return _eos_max_sound_speed(eos, eos_fam, max_mass_kg=eos_m_max) < 1.10
+    is_causal = _eos_max_sound_speed(eos, eos_fam, max_mass_kg=eos_m_max) < 1.10
+    return is_causal

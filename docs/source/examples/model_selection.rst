@@ -15,10 +15,8 @@ The method choice is set via the ``event_types`` argument when creating a ``Mode
 .. code:: python
 
    from gwxtreme.eos_inference import ModelSelector
-   
-   GW170817_pe_samples_file = "./GW170817_posterior_samples_with_uniform_lambda1_lambda2_prior.dat"
-   
-   ms = ModelSelector(posterior_files=[GW170817_pe_samples_file], event_types=['gw-3d'])
+      
+   ms = ModelSelector(posterior_files=["./GW170817_posterior_samples_with_uniform_lambda1_lambda2_prior.dat"], event_types=['gw-3d'])
    
    bayes_factor = ms.evidence_ratio('APR4_EPP', 'SLY')
 
@@ -66,11 +64,10 @@ Multi-event EOS inferences can be conducted by providing several posterior files
 
    from gwxtreme.eos_inference import ModelSelector
    
-   GW170817_pe_samples_file = "./GW170817_posterior_samples_with_uniform_lambda1_lambda2_prior.dat"
-   GW190425_pe_samples_file = "./GW190425_posterior_samples_with_uniform_lambda_tilde_delta_lambda_tilde_prior.dat"
-   
    ms = ModelSelector(
-      posterior_files=[GW170817_pe_samples_file, GW190425_pe_samples_file],
+      posterior_files=[
+         "./GW170817_posterior_samples_with_uniform_lambda1_lambda2_prior.dat", 
+         "./GW190425_posterior_samples_with_uniform_lambda_tilde_delta_lambda_tilde_prior.dat"],
       event_types=['gw-3d', 'gw-2d']
    )
    
@@ -86,11 +83,10 @@ in the form (mass in solar masses, compactness). These pulsar events are specifi
 
 .. code:: python
    
-   GW170817_pe_samples_file = "./GW170817_posterior_samples_with_uniform_lambda1_lambda2_prior.dat"
-   PSRJ0030_mass_compactness_samples_file = "./J0030_mass_compactness_samples.txt"
-   
    ms = ModelSelector(
-      posterior_files=[GW170817_pe_samples_file, PSRJ0030_mass_compactness_samples_file],
+      posterior_files=[
+         "./GW170817_posterior_samples_with_uniform_lambda1_lambda2_prior.dat",
+         "./PSRJ0030_mass_compactness_samples.txt"],
       event_types=['gw-3d', 'psr'],
    )
    
