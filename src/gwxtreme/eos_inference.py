@@ -51,7 +51,7 @@ def _shutdown_owned_ray():
 
 
 @ray.remote
-def _distributed_eos_evidence_integration(density_estimator: BoundedKDE, points: np.ndarray, event_type: str):
+def _distributed_eos_evidence_integration(density_estimator: BoundedKDE, points: np.ndarray, event_type: str, pe_prior):
     if event_type == "gw-4d":
         q_arr = points[0, :, 0]
         mchirp_arr = points[:, 0, 1]
@@ -59,14 +59,21 @@ def _distributed_eos_evidence_integration(density_estimator: BoundedKDE, points:
         n_grid = points.shape[0]
         points = points.reshape(n_grid**2, 4)
 
-        density = density_estimator.pdf(points, resample=True)
-        density = density.reshape((n_grid, n_grid))
+        pe_posterior_density = density_estimator.pdf(points, resample=True)
+        pe_posterior_density = pe_posterior_density.reshape((n_grid, n_grid))
 
-        integral_over_mchirp = np.trapezoid(density, mchirp_arr, axis=0)
+        if pe_prior:
+            pe_prior_density = pe_prior(points[:, 0:2])
+            pe_prior_density = pe_prior_density.reshape((n_grid, n_grid))
+            integrand = pe_posterior_density / pe_prior_density
+        else:
+            integrand = pe_posterior_density
+
+        integral_over_mchirp = np.trapezoid(integrand, mchirp_arr, axis=0)
         evidence = np.trapezoid(integral_over_mchirp, q_arr)
 
     else:
-        density = density_estimator.pdf(points, resample=True)
+        pe_posterior_density = density_estimator.pdf(points, resample=True)
 
         # integrate over: ...
         integrate_dim = {
@@ -74,7 +81,14 @@ def _distributed_eos_evidence_integration(density_estimator: BoundedKDE, points:
             "gw-3d": 1,  # q
             "psr": 0,  # m
         }.get(event_type)
-        evidence = np.trapezoid(y=density, x=points[:, integrate_dim])
+
+        if pe_prior:
+            pe_prior_density = pe_prior(points[:, integrate_dim])
+            integrand = pe_posterior_density / pe_prior_density
+        else:
+            integrand = pe_posterior_density
+
+        evidence = np.trapezoid(y=integrand, x=points[:, integrate_dim])
 
     return evidence
 
@@ -93,6 +107,7 @@ class ModelSelector:
         density_est_method: Literal["kde", "flow"] = "kde",
         flow_directories: Sequence[str | pathlib.Path] | None = None,
         integration_bounds: Sequence[tuple[float, float]] | Sequence[Sequence[tuple[float, float]]] | None = None,
+        pe_priors=None,
     ):
         """
         Parameters
@@ -155,6 +170,7 @@ class ModelSelector:
         self.integration_bounds = []
         self.mean_mchirps = []
         self.event_types = event_types
+        self.pe_priors = pe_priors if pe_priors is not None else [None] * len(posterior_files)
 
         for i in range(len(posterior_files)):
             posterior_samples = get_posterior_samples(posterior_files[i], event_types[i])
@@ -170,7 +186,7 @@ class ModelSelector:
                 self.mean_mchirps.append(np.mean(posterior_samples["mchirp"]))
 
                 if integration_bounds is not None:
-                    self.integration_bounds.append(integration_bounds)
+                    self.integration_bounds.append(integration_bounds[i])
                 else:
                     self.integration_bounds.append((np.min(posterior_samples["q"]), np.max(posterior_samples["q"])))
 
@@ -184,11 +200,11 @@ class ModelSelector:
                 self.mean_mchirps.append(None)
 
                 if integration_bounds is not None:
-                    if not hasattr(integration_bounds[0], "__len__"):
+                    if not hasattr(integration_bounds[i][0], "__len__"):
                         raise ValueError(
                             f"For 'gw-4d' events, must provide integration bounds for both q and mchirp, such as [(0.3, 1.0), (1.1, 1.4)] - got {integration_bounds}"
                         )
-                    self.integration_bounds.append(integration_bounds)
+                    self.integration_bounds.append(integration_bounds[i])
                 else:
                     self.integration_bounds.append(
                         (
@@ -203,7 +219,7 @@ class ModelSelector:
                 self.mean_mchirps.append(None)
 
                 if integration_bounds is not None:
-                    self.integration_bounds.append(integration_bounds)
+                    self.integration_bounds.append(integration_bounds[i])
                 else:
                     self.integration_bounds.append((np.min(posterior_samples["mass"]), np.max(posterior_samples["mass"])))
 
@@ -476,6 +492,7 @@ class ModelSelector:
                 self.density_estimators[i],
                 self.event_types[i],
                 self.integration_bounds[i],
+                self.pe_priors[i],
                 self.mean_mchirps[i],
                 n_grid=n_grid,
                 n_resamplings=n_resamplings,
@@ -493,6 +510,7 @@ class ModelSelector:
         density_estimator: BoundedKDE | EnsembleNormalizingFlow,
         event_type: str,
         integration_bounds,
+        pe_prior,
         mean_mchirp: float | None,
         n_grid: int = 100,
         n_resamplings: int = 0,
@@ -551,7 +569,7 @@ class ModelSelector:
 
         points = self._create_eos_contour(interpolator, event_type, integration_bounds, mean_mchirp, n_grid)
 
-        original_evidence = self._integrate_eos_contour(points, density_estimator, event_type)
+        original_evidence = self._integrate_eos_contour(points, density_estimator, event_type, pe_prior, resample=False)
         if n_resamplings > 0 and isinstance(density_estimator, BoundedKDE):
             logger.info(f"Re-computing evidence over {n_resamplings} re-samplings of the density estimator")
 
@@ -566,7 +584,7 @@ class ModelSelector:
                 logger.info("Using serial execution")
 
                 for i in range(1, n_resamplings + 1):
-                    evidences[i] = self._integrate_eos_contour(points, density_estimator, event_type, resample=True)
+                    evidences[i] = self._integrate_eos_contour(points, density_estimator, event_type, pe_prior, resample=True)
 
             # Parallel execution (use Ray)
             else:
@@ -612,7 +630,9 @@ class ModelSelector:
                 results = []
                 for _ in range(n_resamplings):
                     results.append(
-                        _distributed_eos_evidence_integration.options(enable_task_events=False).remote(density_estimator_ref, points_ref, event_type)
+                        _distributed_eos_evidence_integration.options(enable_task_events=False).remote(
+                            density_estimator_ref, points_ref, event_type, pe_prior
+                        )
                     )
 
                 evidences[1:] = ray.get(results)
@@ -718,7 +738,7 @@ class ModelSelector:
         return points
 
     def _integrate_eos_contour(
-        self, points: np.ndarray, density_estimator: BoundedKDE | EnsembleNormalizingFlow, event_type: str, resample: bool = False
+        self, points: np.ndarray, density_estimator: BoundedKDE | EnsembleNormalizingFlow, event_type: str, pe_prior, resample: bool = False
     ) -> np.ndarray:
         """Compute the EOS evidence by integrating the EOS line
         characterized by ``points`` over the event posterior density.
@@ -746,14 +766,21 @@ class ModelSelector:
                 n_grid = points.shape[0]
                 points = points.reshape(n_grid**2, 4)
 
-                density = density_estimator.pdf(points, resample)
-                density = density.reshape((n_grid, n_grid))
+                pe_posterior_density = density_estimator.pdf(points, resample)
+                pe_posterior_density = pe_posterior_density.reshape((n_grid, n_grid))
 
-                integral_over_mchirp = np.trapezoid(density, mchirp_arr, axis=0)
+                if pe_prior is not None:
+                    pe_prior_density = pe_prior(points[:, 0:2])
+                    pe_prior_density = pe_prior_density.reshape((n_grid, n_grid))
+                    integrand = pe_posterior_density / pe_prior_density
+                else:
+                    integrand = pe_posterior_density
+
+                integral_over_mchirp = np.trapezoid(integrand, mchirp_arr, axis=0)
                 evidence = np.trapezoid(integral_over_mchirp, q_arr)
 
             else:
-                density = density_estimator.pdf(points, resample)
+                pe_posterior_density = density_estimator.pdf(points, resample)
 
                 # integrate over: ...
                 integrate_dim = {
@@ -761,7 +788,14 @@ class ModelSelector:
                     "gw-3d": 1,  # q
                     "psr": 0,  # m
                 }.get(event_type)
-                evidence = np.trapezoid(y=density, x=points[:, integrate_dim])
+
+                if pe_prior is not None:
+                    pe_prior_density = pe_prior(points[:, integrate_dim])
+                    integrand = pe_posterior_density / pe_prior_density
+                else:
+                    integrand = pe_posterior_density
+
+                evidence = np.trapezoid(y=integrand, x=points[:, integrate_dim])
 
             return evidence
 
@@ -773,17 +807,26 @@ class ModelSelector:
                 n_grid = points.shape[0]
                 points = points.reshape(n_grid**2, 4)
 
-                ensemble_densities = density_estimator.pdf(points)
+                ensemble_posterior_densities = density_estimator.pdf(points)
+
+                if pe_prior is not None:
+                    pe_prior_density = pe_prior(points[:, 0:2])
+                    pe_prior_density = pe_prior_density.reshape((n_grid, n_grid))
 
                 ensemble_evidences = []
-                for density in ensemble_densities:
-                    density = density.reshape((n_grid, n_grid))
+                for posterior_density in ensemble_posterior_densities:
+                    posterior_density = posterior_density.reshape((n_grid, n_grid))
 
-                    integral_over_mchirp = np.trapezoid(density, mchirp_arr, axis=0)
+                    if pe_prior is not None:
+                        integrand = posterior_density / pe_prior_density
+                    else:
+                        integrand = posterior_density
+
+                    integral_over_mchirp = np.trapezoid(integrand, mchirp_arr, axis=0)
                     ensemble_evidences.append(np.trapezoid(integral_over_mchirp, q_arr))
 
             else:
-                ensemble_densities = density_estimator.pdf(points)
+                ensemble_posterior_densities = density_estimator.pdf(points)
 
                 # integrate over: ...
                 integrate_dim = {
@@ -792,9 +835,17 @@ class ModelSelector:
                     "psr": 0,  # m
                 }.get(event_type)
 
+                if pe_prior is not None:
+                    pe_prior_density = pe_prior(points[:, integrate_dim])
+
                 ensemble_evidences = []
-                for density in ensemble_densities:
-                    ensemble_evidences.append(np.trapezoid(y=density, x=points[:, integrate_dim]))
+                for posterior_density in ensemble_posterior_densities:
+                    if pe_prior is not None:
+                        integrand = posterior_density / pe_prior_density
+                    else:
+                        integrand = posterior_density
+
+                    ensemble_evidences.append(np.trapezoid(y=integrand, x=points[:, integrate_dim]))
 
             return np.array(ensemble_evidences)
 
@@ -832,7 +883,7 @@ class ModelSelector:
                 n_grid=self.parameterized_evidence_integral_n_grids[i],
             )
 
-            evidence = self._integrate_eos_contour(points, self.density_estimators[i], self.event_types[i])
+            evidence = self._integrate_eos_contour(points, self.density_estimators[i], self.event_types[i], self.pe_priors[i])
 
             if isinstance(self.density_estimators[i], EnsembleNormalizingFlow):
                 evidence = np.mean(evidence).item()
@@ -860,6 +911,7 @@ class ParameterizedEoSSampler:
         flow_directories: Sequence[str] | None = None,
         parameterization: Literal["spectral", "polytrope"] = "spectral",
         integration_bounds: Sequence[tuple[float, float]] | Sequence[Sequence[tuple[float, float]]] | None = None,
+        pe_priors=None,
     ):
         """
         Parameters
@@ -927,6 +979,7 @@ class ParameterizedEoSSampler:
             density_est_method=density_est_method,
             flow_directories=flow_directories,
             integration_bounds=integration_bounds,
+            pe_priors=pe_priors,
         )
 
     def _log_post(self, parameters: np.ndarray) -> float:
