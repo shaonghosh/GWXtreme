@@ -400,7 +400,7 @@ class EOSInterpolator:
             else:
                 raise UserWarning("Must pass either eos_name, mass_lambda_file, mass_radius_k_file, or eos_parameters and parameterization.")
 
-            self.eos_fam = lalsimulation.CreateSimNeutronStarFamily(self.eos)
+            self.eos_fam = lalsimulation.CreateSimNeutronStarFamily(self.eos,min_fam=0) # min_fam=0 : all NS params, min_fam=1: mass, radius, k2 love number
 
             self.min_mass = lalsimulation.SimNeutronStarFamMinimumMass(self.eos_fam) / lal.MSUN_SI
             self.max_mass = lalsimulation.SimNeutronStarMaximumMass(self.eos_fam) / lal.MSUN_SI
