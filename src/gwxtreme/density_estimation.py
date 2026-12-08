@@ -108,6 +108,7 @@ def to_latent_space(x: np.ndarray, bounds: Sequence[tuple[float, float]]) -> np.
     assert x.ndim == 2, "x should be an (N, D) shaped array"
 
     transformed = []
+    eps = 1e-5
     with np.errstate(divide="ignore"):
         for dim in range(x.shape[-1]):
             inf_bounds = np.logical_not(np.isfinite(bounds[dim]))
@@ -118,16 +119,16 @@ def to_latent_space(x: np.ndarray, bounds: Sequence[tuple[float, float]]) -> np.
 
             # upper bound is inf, bounded below only
             elif inf_bounds[1]:
-                z = np.log(x[:, dim] - bounds[dim][0])
+                z = np.log(x[:, dim] - bounds[dim][0] + eps)
 
             # lower bound is -inf, bounded above only
             elif inf_bounds[0]:
-                z = np.log(bounds[dim][1] - x[:, dim])
+                z = np.log(bounds[dim][1] - x[:, dim] + eps)
 
             # no inf bounds, bounded above and below
             else:
-                a = (x[:, dim] - bounds[dim][0]) / (bounds[dim][1] - bounds[dim][0])
-                z = np.log(a / (1 - a))
+                a = (x[:, dim] - bounds[dim][0] + eps) / (bounds[dim][1] - bounds[dim][0])
+                z = np.log(a / (1 - a + eps))
 
             transformed.append(z)
 
@@ -202,6 +203,7 @@ def get_log_abs_det_jacobian(x: np.ndarray, bounds: Sequence[tuple[float, float]
 
     ladj = np.zeros_like(x[:, 0])
 
+    eps = 1e-5
     with np.errstate(divide="ignore"):
         for dim in range(x.shape[-1]):
             inf_bounds = np.logical_not(np.isfinite(bounds[dim]))
@@ -212,15 +214,15 @@ def get_log_abs_det_jacobian(x: np.ndarray, bounds: Sequence[tuple[float, float]
 
             # upper bound is inf, bounded below only
             elif inf_bounds[1]:
-                ladj += -np.log(x[:, dim] - bounds[dim][0])
+                ladj += -np.log(x[:, dim] - bounds[dim][0] + eps)
 
             # lower bound is -inf, bounded above only
             elif inf_bounds[0]:
-                ladj += -np.log(bounds[dim][1] - x[:, dim])
+                ladj += -np.log(bounds[dim][1] - x[:, dim] + eps)
 
             # no inf bounds, bounded above and below
             else:
-                ladj += np.log(bounds[dim][1] - bounds[dim][0]) - np.log(x[:, dim] - bounds[dim][0]) - np.log(bounds[dim][1] - x[:, dim])
+                ladj += np.log(bounds[dim][1] - bounds[dim][0]) - np.log(x[:, dim] - bounds[dim][0] + eps) - np.log(bounds[dim][1] - x[:, dim] + eps)
 
     return ladj
 

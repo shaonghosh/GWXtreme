@@ -24,7 +24,7 @@ import logging
 import os
 import pathlib
 import shutil
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Literal
 
 import emcee
@@ -107,7 +107,7 @@ class ModelSelector:
         density_est_method: Literal["kde", "flow"] = "kde",
         flow_directories: Sequence[str | pathlib.Path] | None = None,
         integration_bounds: Sequence[tuple[float, float]] | Sequence[Sequence[tuple[float, float]]] | None = None,
-        pe_priors=None,
+        pe_priors: Sequence[Callable | None] | None = None,
     ):
         """
         Parameters
@@ -571,8 +571,6 @@ class ModelSelector:
 
         original_evidence = self._integrate_eos_contour(points, density_estimator, event_type, pe_prior, resample=False)
         if n_resamplings > 0 and isinstance(density_estimator, BoundedKDE):
-            logger.info(f"Re-computing evidence over {n_resamplings} re-samplings of the density estimator")
-
             evidences = np.empty(n_resamplings + 1)
             evidences[0] = original_evidence
 
@@ -581,8 +579,6 @@ class ModelSelector:
             #   os.cpu_count() == None means cpu count is indeterminable
             cpu_count = os.cpu_count()
             if n_jobs == 1 or n_jobs == 0 or n_jobs < -1 or cpu_count is None:
-                logger.info("Using serial execution")
-
                 for i in range(1, n_resamplings + 1):
                     evidences[i] = self._integrate_eos_contour(points, density_estimator, event_type, pe_prior, resample=True)
 
@@ -595,8 +591,6 @@ class ModelSelector:
                     n_cores = max_cores
                 else:
                     n_cores = min(n_jobs, max_cores)
-
-                logger.info(f"Using parallel execution with {n_cores} cores")
 
                 # Spin up Ray with the specific cpu ceiling if not already running
                 if not ray.is_initialized():
@@ -636,8 +630,6 @@ class ModelSelector:
                     )
 
                 evidences[1:] = ray.get(results)
-
-                logger.info("Ray tasks returned")
 
             return evidences
 
@@ -911,7 +903,7 @@ class ParameterizedEoSSampler:
         flow_directories: Sequence[str] | None = None,
         parameterization: Literal["spectral", "polytrope"] = "spectral",
         integration_bounds: Sequence[tuple[float, float]] | Sequence[Sequence[tuple[float, float]]] | None = None,
-        pe_priors=None,
+        pe_priors: Sequence[Callable | None] | None = None,
     ):
         """
         Parameters
