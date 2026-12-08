@@ -176,8 +176,11 @@ def is_valid_eos(eos_params: np.ndarray | tuple | list, parameterization: Litera
     if not _has_enough_points(eos):
         return False
 
-    eos_fam = lalsimulation.CreateSimNeutronStarFamily(eos)
-    eos_m_max = lalsimulation.SimNeutronStarMaximumMass(eos_fam)
+    try:
+        eos_fam = lalsimulation.CreateSimNeutronStarFamily(eos,min_fam=0) # min_fam=0: all NS params, min_fam=1: mass, radius, k2 love number
+        eos_m_max = lalsimulation.SimNeutronStarMaximumMass(eos_fam)
+    except RuntimeError:
+        return False
 
     if eos_m_max < largest_ns_mass * lal.MSUN_SI:
         return False
